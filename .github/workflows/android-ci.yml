@@ -7,6 +7,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-debug-apk:
     name: Build & Test Ultron AI
@@ -23,21 +26,38 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK Platform 37 & Build Tools
+      - name: Configure Android SDK & Install API 37
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "build-tools;37.0.0"
-          sdkmanager "platforms;android-37.0" || sdkmanager "platforms;android-37"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "build-tools;37.0.0"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.0" || \
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37"
 
       - name: Restore or generate debug keystore
+        shell: bash
         run: |
           if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-            echo "Restored debug.keystore from debug.keystore.base64"
-          elif [ ! -f debug.keystore ]; then
+            if tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore && \
+               keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
+              echo "Restored and verified debug.keystore from debug.keystore.base64"
+            else
+              echo "debug.keystore.base64 could not be verified; regenerating fresh CI debug.keystore"
+              rm -f debug.keystore
+            fi
+          fi
+          if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
@@ -51,6 +71,7 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Ensure Gradle wrapper is ready
+        shell: bash
         run: |
           if [ -f gradlew ]; then chmod +x gradlew; fi
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
@@ -60,14 +81,14 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon --console=plain
 
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon --console=plain
 
       - name: Verify APK output
-        run: |
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
+        shell: bash
+        run: ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload app-debug.apk artifact
         uses: actions/upload-artifact@v4
