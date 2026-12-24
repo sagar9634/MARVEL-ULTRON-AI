@@ -1,0 +1,6 @@
+{
+  "name": "Ultron AI",
+  "description": "Futuristic Android personal AI assistant with voice commands, device automation, study tutor, app launcher, and local Room memory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
